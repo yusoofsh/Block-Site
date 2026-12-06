@@ -40,6 +40,7 @@ const DEFAULTS = {
   'wrong': 1, // minutes
   'reverse': false,
   'no-password-on-add': false,
+  'no-password-on-remove': false,
   'no-password-on-unlock': false,
   'map': {},
   'schedule': {
@@ -401,6 +402,7 @@ const init = (table = true) => chrome.storage.local.get(DEFAULTS, ps => {
   document.getElementById('schedule-offset').dispatchEvent(new Event('input'));
   document.getElementById('reverse').checked = prefs.reverse;
   document.getElementById('no-password-on-add').checked = prefs['no-password-on-add'];
+  document.getElementById('no-password-on-remove').checked = prefs['no-password-on-remove'];
   document.getElementById('no-password-on-unlock').checked = prefs['no-password-on-unlock'];
   setUnlock(prefs['unlock-default']);
   setIdle(prefs['idle-lock']);
@@ -563,6 +565,7 @@ document.addEventListener('click', e => {
         'schedule-offset': Number(document.getElementById('schedule-offset').value),
         'reverse': document.getElementById('reverse').checked,
         'no-password-on-add': document.getElementById('no-password-on-add').checked,
+        'no-password-on-remove': document.getElementById('no-password-on-remove').checked,
         'no-password-on-unlock': document.getElementById('no-password-on-unlock').checked,
         'redirect': document.getElementById('redirect').value,
         'message': document.getElementById('message').value,
