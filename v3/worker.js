@@ -134,16 +134,22 @@ const failWith = response => msg => response({error: msg});
 
 /* the password policy for actions that ask through the prompt window
    'add'    makes blocking stricter: skipped with "no-password-on-add"
+   'remove' makes blocking looser: skipped with "no-password-on-remove"
    'unlock' opens a site for a while: skipped in reminder mode ("no-password-on-unlock")
-   others   ('remove', 'pause') always ask when a password is set
+   others   ('pause') always ask when a password is set
    Resolves true when allowed, false when the prompt was cancelled, and rejects
    with the error text for a wrong password. */
-const PASSWORD_WAIVERS = {add: 'no-password-on-add', unlock: 'no-password-on-unlock'};
+const PASSWORD_WAIVERS = {
+  add: 'no-password-on-add',
+  remove: 'no-password-on-remove',
+  unlock: 'no-password-on-unlock'
+};
 const withPassword = async (kind, message) => {
   const prefs = await chrome.storage.local.get({
     'sha256': '',
     'password': '', // deprecated
     'no-password-on-add': false,
+    'no-password-on-remove': false,
     'no-password-on-unlock': false
   });
   if ((!prefs.sha256 && !prefs.password) || prefs[PASSWORD_WAIVERS[kind]]) {
