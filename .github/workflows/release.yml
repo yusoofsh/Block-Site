@@ -1,0 +1,82 @@
+# Tests and packs every pull request. On master, a version in v3/manifest.json that has no tag yet is
+# signed, tagged and released. To release: raise "version" in both manifests and merge.
+# The CRX_PRIVATE_KEY secret is the signing key. It decides the extension id, so a new key is a new extension.
+name: Release
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test
+        run: node tests/invariants.mjs
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(jq -r .version v3/manifest.json)
+          test "$version" = "$(jq -r .version v3/manifest-firefox.json)" || { echo "::error::the two manifests have different versions"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          release=false
+          if [ "$GITHUB_REF" = refs/heads/master ]; then
+            # an empty answer means no such tag; a failed request stops the job
+            tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/v$version" --jq '.[].ref')
+            grep -qxF "refs/tags/v$version" <<< "$tags" || release=true
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      - name: Pack
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE: ${{ steps.version.outputs.release }}
+          CRX_PRIVATE_KEY: ${{ steps.version.outputs.release == 'true' && secrets.CRX_PRIVATE_KEY || '' }}
+        run: |
+          mkdir -p build dist
+          cp -r v3 build/chrome
+          cp -r v3 build/firefox
+          rm build/chrome/manifest-firefox.json
+          mv build/firefox/manifest-firefox.json build/firefox/manifest.json
+          (cd build/chrome && zip -qrX "../../dist/block-site-$VERSION-chrome.zip" .)
+          (cd build/firefox && zip -qrX "../../dist/block-site-$VERSION-firefox.zip" .)
+
+          key=$RUNNER_TEMP/key.pem
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          if [ "$RELEASE" = true ]; then
+            test -n "$CRX_PRIVATE_KEY" || { echo "::error::the CRX_PRIVATE_KEY secret is missing"; exit 1; }
+            printf '%s\n' "$CRX_PRIVATE_KEY" > "$key"
+          else
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key" 2>/dev/null # a throwaway key
+          fi
+          xvfb-run -a google-chrome --no-sandbox --user-data-dir="$RUNNER_TEMP/profile" \
+            --pack-extension="$PWD/build/chrome" --pack-extension-key="$key"
+          mv build/chrome.crx "dist/block-site-$VERSION.crx"
+          test "$(head -c 4 "dist/block-site-$VERSION.crx")" = Cr24
+          id=$(openssl pkey -in "$key" -pubout -outform DER | sha256sum | head -c 32 | tr 0-9a-f a-p)
+          echo "Extension id: $id" | tee dist/id.txt
+          ls -l dist
+
+      - name: Tag and release
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" "dist/block-site-$VERSION.crx" dist/block-site-"$VERSION"-*.zip \
+            --target "$GITHUB_SHA" --title "Block Site $VERSION" --generate-notes --notes-file dist/id.txt

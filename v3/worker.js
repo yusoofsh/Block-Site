@@ -30,7 +30,7 @@ const convert = (h = '') => {
   if (h.startsWith('R:') === false) {
     if (h.indexOf('://') === -1 && h.indexOf('*') === -1) {
       // Firefox needs the RegExp to include the full address to provide it on "\\0"
-      return `^https*:\\/\\/([^/]+\\.)*` + convert.escape(h) + '.*';
+      return convert.PREFIX + convert.escape(h) + (convert.isHost(h) ? convert.HOST_END : '.*');
     }
     else {
       return '^' + h.split('*').map(convert.escape).join('.*');
@@ -41,6 +41,12 @@ const convert = (h = '') => {
   }
   return '^.*' + h.substr(2);
 };
+convert.PREFIX = '^https*:\\/\\/([^/]+\\.)*';
+// a full hostname ends there, so "x.com" does not match "x.community". A dot after it is the same
+// host. The groups do not capture: redirects number the groups of the rule itself
+convert.HOST_END = '\\.?(?:[:/?#].*)?$';
+// "x.com" is a full hostname; "reddit", "google." and "x.com/page" are the start of an address
+convert.isHost = h => /^[^/:?#]+\.[^./:?#]+$/.test(h);
 convert.escape = str => {
   const specials = [
     // order matters for these

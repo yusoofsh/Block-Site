@@ -14,14 +14,14 @@ const sampleUrls = host => {
 };
 
 // the site an "open once" rule stands for, read back from the regex convert(host)
-// built: undo the subdomain prefix, the trailing ".*" and the escaping
-const UNLOCK_PREFIX = '^https*:\\/\\/([^/]+\\.)*';
+// built: undo the subdomain prefix, the ending and the escaping
 const unlockHost = rule => {
   const filter = rule.condition?.regexFilter || '';
-  if (filter.startsWith(UNLOCK_PREFIX) === false || filter.endsWith('.*') === false) {
+  const end = [convert.HOST_END, '.*'].find(s => filter.endsWith(s));
+  if (filter.startsWith(convert.PREFIX) === false || end === undefined) {
     return '';
   }
-  return filter.slice(UNLOCK_PREFIX.length, -2).replace(/\\(.)/g, '$1');
+  return filter.slice(convert.PREFIX.length, -end.length).replace(/\\(.)/g, '$1');
 };
 
 /* update rules */

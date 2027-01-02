@@ -181,7 +181,9 @@ const browser = ({storage = {}, onChanged = false, password} = {}) => {
 
   return {
     state, pending, chrome,
-    send: request => new Promise(resolve => chrome.runtime.onMessage.fire(request, {tab: {id: 1}, frameId: 0}, resolve)),
+    send: request => new Promise(resolve => {
+      chrome.runtime.onMessage.fire(request, {tab: {id: 1}, frameId: 0}, resolve);
+    }),
     menu: menuItemId => chrome.contextMenus.onClicked.fire({menuItemId}, {id: 1}),
     eval: code => vm.runInContext(code, context)
   };
@@ -338,6 +340,29 @@ const checks = [{
 }];
 
 let failed = 0;
+// which addresses a rule blocks
+{
+  const convert = browser().eval('convert');
+  const table = [
+    ['x.com', ['https://x.com/', 'http://www.x.com/home', 'https://x.com:8443/', 'https://x.com./', 'https://X.COM/?q'],
+      ['https://x.community/', 'https://x.com.evil.test/', 'https://x.co/', 'https://netflix.com/', 'https://a.test/x.com']],
+    ['x.co', ['https://x.co/', 'https://x.co'], ['https://x.com/']],
+    ['192.168.1.1', ['http://192.168.1.1/'], ['http://192.168.1.10/']],
+    // the start of an address still matches everything after it
+    ['reddit', ['https://www.reddit.com/r/a'], ['https://a.test/reddit']],
+    ['google.', ['https://www.google.co.id/'], ['https://googleapis.com/']],
+    ['x.com/page', ['https://x.com/page2'], ['https://x.com/home']],
+    ['localhost:80', ['http://localhost:8080/'], ['http://localhost/']],
+    ['*://x.com*', ['https://x.community/'], ['https://www.x.com/']],
+    ['R:x\\.co', ['https://x.com/'], ['https://a.test/']]
+  ];
+  for (const [rule, yes, no] of table) {
+    const re = new RegExp(convert(rule), 'i');
+    const wrong = [...yes.filter(u => !re.test(u)), ...no.filter(u => re.test(u))];
+    failed += wrong.length ? 1 : 0;
+    console.log(`${wrong.length ? 'BROKEN' : 'holds '}  rule "${rule}" blocks what it should ${wrong.join(' ')}`);
+  }
+}
 for (const c of checks) {
   const {runs, problem, trace} = await explore(c);
   failed += problem ? 1 : 0;
