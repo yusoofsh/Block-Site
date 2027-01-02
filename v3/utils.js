@@ -46,6 +46,30 @@ function humanDuration(minutes) {
   return parts.join(' ') || String(minutes);
 }
 
+// change the rule list on fresh values, one edit at a time across the worker and every page. edit() mutates
+// {blocked, notes, map} and may return extra keys to store with it. Waiting for a person or a password must
+// happen before the call, never inside it.
+// eslint-disable-next-line no-unused-vars
+function editRules(edit) {
+  return navigator.locks.request('rules', async () => {
+    const prefs = await chrome.storage.local.get({
+      'blocked': [],
+      'notes': {},
+      'map': {}
+    });
+    const before = Object.entries(prefs).map(([key, value]) => [key, JSON.stringify(value)]);
+    const extra = edit(prefs);
+    // store only what the edit changed: a write to "blocked" or "map" reloads tabs, and Firefox
+    // reports one even when the value is the same
+    const changed = before.filter(([key, json]) => JSON.stringify(prefs[key]) !== json);
+
+    await chrome.storage.local.set({
+      ...Object.fromEntries(changed.map(([key]) => [key, prefs[key]])),
+      ...extra
+    });
+  });
+}
+
 // the address our lock screen stands for, read from its own url: the raw address after "&url=" (an address
 // can hold "&" itself, which URLSearchParams would cut), or the percent-encoded one an inline block sends
 // eslint-disable-next-line no-unused-vars

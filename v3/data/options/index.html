@@ -85,7 +85,7 @@
             </div>
             <template>
               <div>
-                <span title="Click to insert the rule" data-id="href">HTTP://</span>
+                <button type="button" title="Click to insert the rule" data-id="href">HTTP://</button>
                 <input type="text" data-id="redirect" placeholder="Optional redirect URL or 'close' keyword." title="Backslash-escaped digits (\1 to \9) can be used to insert the corresponding capture groups. Adding capture groups to the generated URL might cause it to match the blocking rule again, potentially leading to multiple redirects. Use caution.">
                 <span data-id="date">-</span>
                 <section>
@@ -224,9 +224,9 @@
                   <p data-i18n="options_sch_helper_1"></p>
                   <div>
                     <span>From</span>
-                    <input type="time" name="start" required>
+                    <input type="time" name="start" aria-label="From" required>
                     <span>To</span>
-                    <input data-id="Mon" type="time" name="end" required>
+                    <input data-id="Mon" type="time" name="end" aria-label="To" required>
                   </div>
                   <div class="choices days">
                     <label class="choice"><input type="checkbox" checked data-id="Mon"><span class="card"><b>Monday</b></span></label>
@@ -251,35 +251,35 @@
                     <h3>To</h3>
                     <span>-</span>
                     <span>Monday</span>
-                    <input data-id="Mon" type="time" name="start">
-                    <input data-id="Mon" type="time" name="end">
-                    <input type="button" value="Add" class="btn-sm" data-cmd="add">
+                    <input data-id="Mon" type="time" name="start" aria-label="Monday From">
+                    <input data-id="Mon" type="time" name="end" aria-label="Monday To">
+                    <input type="button" value="Add" class="btn-sm" data-cmd="add" aria-label="Add Monday">
                     <span>Tuesday</span>
-                    <input data-id="Tue" type="time" name="start">
-                    <input data-id="Tue" type="time" name="end">
-                    <input type="button" value="Add" class="btn-sm" data-cmd="add">
+                    <input data-id="Tue" type="time" name="start" aria-label="Tuesday From">
+                    <input data-id="Tue" type="time" name="end" aria-label="Tuesday To">
+                    <input type="button" value="Add" class="btn-sm" data-cmd="add" aria-label="Add Tuesday">
                     <span>Wednesday</span>
-                    <input data-id="Wed" type="time" name="start">
-                    <input data-id="Wed" type="time" name="end">
-                    <input type="button" value="Add" class="btn-sm" data-cmd="add">
+                    <input data-id="Wed" type="time" name="start" aria-label="Wednesday From">
+                    <input data-id="Wed" type="time" name="end" aria-label="Wednesday To">
+                    <input type="button" value="Add" class="btn-sm" data-cmd="add" aria-label="Add Wednesday">
                     <span>Thursday</span>
-                    <input data-id="Thu" type="time" name="start">
-                    <input data-id="Thu" type="time" name="end">
-                    <input type="button" value="Add" class="btn-sm" data-cmd="add">
+                    <input data-id="Thu" type="time" name="start" aria-label="Thursday From">
+                    <input data-id="Thu" type="time" name="end" aria-label="Thursday To">
+                    <input type="button" value="Add" class="btn-sm" data-cmd="add" aria-label="Add Thursday">
                     <span>Friday</span>
-                    <input data-id="Fri" type="time" name="start">
-                    <input data-id="Fri" type="time" name="end">
-                    <input type="button" value="Add" class="btn-sm" data-cmd="add">
+                    <input data-id="Fri" type="time" name="start" aria-label="Friday From">
+                    <input data-id="Fri" type="time" name="end" aria-label="Friday To">
+                    <input type="button" value="Add" class="btn-sm" data-cmd="add" aria-label="Add Friday">
                     <span>Saturday</span>
-                    <input data-id="Sat" type="time" name="start">
-                    <input data-id="Sat" type="time" name="end">
-                    <input type="button" value="Add" class="btn-sm" data-cmd="add">
+                    <input data-id="Sat" type="time" name="start" aria-label="Saturday From">
+                    <input data-id="Sat" type="time" name="end" aria-label="Saturday To">
+                    <input type="button" value="Add" class="btn-sm" data-cmd="add" aria-label="Add Saturday">
                     <span>Sunday</span>
-                    <input data-id="Sun" type="time" name="start">
-                    <input data-id="Sun" type="time" name="end">
-                    <input type="button" value="Add" class="btn-sm" data-cmd="add">
-                    <span data-i18n="options_hostname"></span>
-                    <input type="text" list="rules" name="hostname" data-i18n="options_sup_12" data-i18n-value="placeholder" style="grid-column: 2/5;">
+                    <input data-id="Sun" type="time" name="start" aria-label="Sunday From">
+                    <input data-id="Sun" type="time" name="end" aria-label="Sunday To">
+                    <input type="button" value="Add" class="btn-sm" data-cmd="add" aria-label="Add Sunday">
+                    <span id="schedule-hostname-label" data-i18n="options_hostname"></span>
+                    <input type="text" list="rules" name="hostname" data-i18n="options_sup_12" data-i18n-value="placeholder" aria-labelledby="schedule-hostname-label" style="grid-column: 2/5;">
                   </div>
                   <datalist id="rules"></datalist>
                   <p class="offset">

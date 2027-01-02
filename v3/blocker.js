@@ -1,4 +1,4 @@
-/* global convert, notify, translate, resume, ruleRegExp, relock, getUnlocks */
+/* global convert, notify, translate, resume, regExp, ruleRegExp, relock, getUnlocks */
 
 // plausible URLs that a block pattern would match, used to tell whether a
 // temporary "open once" allow rule still shadows a currently-blocked site. A
@@ -11,6 +11,17 @@ const sampleUrls = host => {
     const h = host.replace(/^\*:\/\//, 'https://').replace(/\*/g, fill);
     return h.indexOf('://') === -1 ? 'https://' + h : h;
   });
+};
+
+// the site an "open once" rule stands for, read back from the regex convert(host)
+// built: undo the subdomain prefix, the trailing ".*" and the escaping
+const UNLOCK_PREFIX = '^https*:\\/\\/([^/]+\\.)*';
+const unlockHost = rule => {
+  const filter = rule.condition?.regexFilter || '';
+  if (filter.startsWith(UNLOCK_PREFIX) === false || filter.endsWith('.*') === false) {
+    return '';
+  }
+  return filter.slice(UNLOCK_PREFIX.length, -2).replace(/\\(.)/g, '$1');
 };
 
 /* update rules */
@@ -105,13 +116,16 @@ const update = async () => {
       });
     }
     const hs = prefs.blocked.filter((s, i, l) => s && l.indexOf(s) === i);
-    if (hs.length > prefs['max-number-of-rules']) {
-      notify(`You have too many blocking rules! Only the first ${prefs['max-number-of-rules']} rules are applied.
+    // block rules own ids 1-997 (998 legacy, 999 pause, 1000+ schedules), and in
+    // reverse mode rule 1 is the allow-all rule, so one id less is left
+    const max = Math.min(prefs['max-number-of-rules'], prefs.reverse ? 996 : 997);
+    if (hs.length > max) {
+      notify(`You have too many blocking rules! Only the first ${max} rules are applied.
 
-  Please merge them to keep the list less than ${prefs['max-number-of-rules']} items.`);
+  Please merge them to keep the list less than ${max} items.`);
     }
 
-    const hss = hs.slice(0, prefs['max-number-of-rules']);
+    const hss = hs.slice(0, max);
     let id = prefs.reverse ? 1 : 0;
     for (const h of hss) {
       id += 1;
@@ -216,9 +230,20 @@ const update = async () => {
         .filter(r => r.action?.type === 'allow');
       if (allows.length) {
         const samples = hss.flatMap(sampleUrls);
+        const blocks = hss.map(h => regExp(convert(h))).filter(Boolean);
         const stale = allows.filter(rule => {
           const re = ruleRegExp(rule);
-          return re && samples.some(u => re.test(u)) === false;
+          if (!re) {
+            return false;
+          }
+          if (samples.some(u => re.test(u))) {
+            return false; // it still shadows a site a blocking rule covers
+          }
+          // a rule like "reddit" blocks reddit.com, but none of the blocking
+          // rules' own samples match the unlock: keep it when a rule blocks a
+          // sample of the site the unlock stands for
+          const host = unlockHost(rule);
+          return host ? sampleUrls(host).some(u => blocks.some(b => b.test(u))) === false : true;
         }).map(r => r.id);
         await relock(stale, {reload: false});
       }

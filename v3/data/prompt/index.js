@@ -1,4 +1,4 @@
-/* global tld */
+/* global tld, editRules */
 
 'use strict';
 
@@ -86,24 +86,20 @@ document.querySelector('form').addEventListener('submit', e => {
   };
 
   if (args.get('command') === 'convert-to-domain') {
-    chrome.storage.local.get({
-      blocked: [],
-      notes: {}
-    }, prefs => {
+    // the list is read and written in one gated step: rules blocked while this
+    // prompt was open must survive
+    editRules(p => {
       for (const rule of password.split(/\s*,\s*/)) {
-        if (prefs.blocked.includes(rule) === false) {
-          prefs.blocked.push(rule);
-          prefs.notes[rule] = {
+        if (p.blocked.includes(rule) === false) {
+          p.blocked.push(rule);
+          p.notes[rule] = {
             date: Date.now(),
             origin: 'prompt',
             count: 0
           };
         }
       }
-      chrome.storage.local.set(prefs, () => {
-        next();
-      });
-    });
+    }).then(next, next);
   }
   else {
     next();
@@ -114,6 +110,8 @@ if (extra.mode === 'confirm') {
   document.getElementById('ok').disabled = false;
   document.getElementById('password').style.display = 'none';
   document.getElementById('cancel').style.display = 'none';
+  // the password field was the autofocus target, and it is gone
+  document.getElementById('ok').focus();
 }
 else {
   document.getElementById('password').addEventListener('input', e => {

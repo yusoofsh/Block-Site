@@ -1,4 +1,4 @@
-/* global translate, notify, userAction, openOnce, relock, withPassword */
+/* global translate, notify, userAction, openOnce, relock, withPassword, enqueue */
 
 const isFF = /Firefox/.test(navigator.userAgent);
 
@@ -172,21 +172,24 @@ chrome.storage.onChanged.addListener(ps => {
   }
 });
 
-const resume = () => {
-  chrome.storage.local.remove('pause-until');
-  chrome.declarativeNetRequest.updateDynamicRules({
+/* end the pause: the stored state, rule 999 and the alarm are one change, so a
+   resume cannot land in between them */
+const resume = () => enqueue(async () => {
+  await chrome.alarms.clear('release.pause');
+  await chrome.storage.local.remove('pause-until');
+  await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds: [999]
   });
-  chrome.action.setIcon({
+  await chrome.action.setIcon({
     path: {
       '16': '/data/icons/16.png',
       '32': '/data/icons/32.png'
     }
   });
-  chrome.action.setTitle({
+  await chrome.action.setTitle({
     title: translate('bg_msg_28')
   });
-};
+});
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'redirect-inspector' ||
@@ -221,20 +224,22 @@ Error: ${e.message}`);
     withPassword('unlock', 'bg_msg_12').then(allowed => allowed && resolve(), notify);
   }
   else if (info.menuItemId.startsWith('pause-')) {
-    const resolve = async () => {
+    // pausing changes the stored flag, the alarm and rule 999 together, and a
+    // concurrent resume waits its turn on the same queue
+    const resolve = () => enqueue(async () => {
       try {
         if (info.menuItemId === 'pause-NaN') {
           // when the user is already in paused state
-          chrome.alarms.clear('release.pause');
-          chrome.storage.local.set({'pause-until': 'no-resume'});
+          await chrome.alarms.clear('release.pause');
+          await chrome.storage.local.set({'pause-until': 'no-resume'});
         }
         else {
           const when = Date.now() + Number(info.menuItemId.replace('pause-', '')) * 60 * 1000;
-          chrome.alarms.create('release.pause', {
+          await chrome.alarms.create('release.pause', {
             when
           });
           // this is useful to know after a restart if we should remove the pause state or not
-          chrome.storage.local.set({'pause-until': when});
+          await chrome.storage.local.set({'pause-until': when});
         }
         const condition = {
           'resourceTypes': ['main_frame', 'sub_frame']
@@ -253,13 +258,13 @@ Error: ${e.message}`);
             condition
           }]
         });
-        chrome.action.setIcon({
+        await chrome.action.setIcon({
           path: {
             '16': '/data/icons/paused/16.png',
             '32': '/data/icons/paused/32.png'
           }
         });
-        chrome.action.setTitle({
+        await chrome.action.setTitle({
           title: translate('bg_msg_27')
         });
       }
@@ -269,13 +274,12 @@ Error: ${e.message}`);
 
 Error: ${e.message}`);
       }
-    };
+    });
 
     // pausing all blocking always asks for the password
     withPassword('pause', 'bg_msg_12').then(allowed => allowed && resolve(), notify);
   }
   else if (info.menuItemId === 'resume') {
-    chrome.alarms.clear('release.pause');
     resume();
   }
   else if (info.menuItemId === 'top' || info.menuItemId === 'frame') {
