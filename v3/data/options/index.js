@@ -1,10 +1,13 @@
-/* global getRelativeTime, humanDuration */
+/* global getRelativeTime, humanDuration, editRules */
 'use strict';
 
 // localization
 [...document.querySelectorAll('[data-i18n]')].forEach(e => {
   e[e.dataset.i18nValue || 'textContent'] = chrome.i18n.getMessage(e.dataset.i18n);
 });
+
+// the dock's password field has no visible label of its own
+document.getElementById('password').setAttribute('aria-label', chrome.i18n.getMessage('options_master_password'));
 
 // do not work in incognito
 if (chrome.extension.inIncognitoContext) {
@@ -69,6 +72,9 @@ const DEFAULTS = {
   'contexts': ['main_frame', 'sub_frame']
 };
 const prefs = {};
+// the rule list the table was built from: a save compares against it to tell what
+// was blocked or removed elsewhere since this page loaded
+let base = [];
 
 const list = document.getElementById('list');
 const wildcard = h => {
@@ -112,8 +118,15 @@ function add(hostname) {
     div.classList.add('note');
   }
   node.querySelector('[data-id=note]').placeholder = chrome.i18n.getMessage('options_note');
-  node.querySelector('[data-cmd="remove"]').value = chrome.i18n.getMessage('options_remove');
-  node.querySelector('[data-cmd="toggle-note"]').value = chrome.i18n.getMessage('options_toggle_note');
+  rd.setAttribute('aria-label', 'Redirect for ' + hostname);
+  node.querySelector('[data-id=note]').setAttribute('aria-label', 'Note for ' + hostname);
+  // the buttons say what they do, then which rule they belong to
+  const toggle = node.querySelector('[data-cmd="toggle-note"]');
+  toggle.value = chrome.i18n.getMessage('options_toggle_note');
+  toggle.setAttribute('aria-label', toggle.value + ' ' + hostname);
+  const remove = node.querySelector('[data-cmd="remove"]');
+  remove.value = chrome.i18n.getMessage('options_remove');
+  remove.setAttribute('aria-label', remove.value + ' ' + hostname);
   document.getElementById('rules-container').appendChild(node);
   list.dataset.visible = true;
 
@@ -196,9 +209,15 @@ fs.clean = (wipe = false) => {
 let unlocked = false;
 const setUnlocked = on => {
   unlocked = on;
+  // remember who had focus: disabling a control drops focus to the body
+  const focused = document.activeElement;
   document.querySelector('[data-cmd="unlock"]').disabled = on;
   for (const cmd of ['save', 'export', 'import-json']) {
     document.querySelector(`[data-cmd="${cmd}"]`).disabled = !on;
+  }
+  // the control that just became disabled hands focus on
+  if (focused?.disabled) {
+    (on ? document.querySelector('[data-cmd="save"]') : document.getElementById('password')).focus();
   }
 };
 // the worker answers true, or {error} (wrong password, lockout)
@@ -258,6 +277,14 @@ const duration = box => {
   const unit = key => Object.assign(document.createElement('span'), {textContent: chrome.i18n.getMessage(key)});
   const hours = segment('0');
   const minutes = segment('00');
+  // the box carries the row's label ("Custom"): each segment names itself after it
+  const label = key => {
+    const id = box.getAttribute('aria-labelledby');
+    return [id ? document.getElementById(id)?.textContent : '', chrome.i18n.getMessage(key)]
+      .filter(Boolean).join(' ');
+  };
+  hours.setAttribute('aria-label', label('duration_hours'));
+  minutes.setAttribute('aria-label', label('duration_minutes'));
   box.append(hours, unit('duration_hours'), minutes, unit('duration_minutes'));
   // the same clock the time inputs show
   box.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" aria-hidden="true">' +
@@ -380,6 +407,7 @@ const init = (table = true) => chrome.storage.local.get(DEFAULTS, ps => {
   Object.assign(prefs, ps);
 
   if (table) {
+    base = [...prefs.blocked];
     const blocked = prefs.blocked;
     blocked.sort((a, b) => {
       const da = prefs.notes[a]?.date;
@@ -474,7 +502,18 @@ document.addEventListener('click', e => {
   const {target} = e;
   const cmd = target.dataset.cmd;
   if (cmd === 'remove') {
-    target.closest('div').remove();
+    const row = target.closest('#rules-container > div');
+    const rows = [...document.querySelectorAll('#rules-container > div')];
+    const i = rows.indexOf(row);
+    row.remove();
+    // focus moves to the next rule's Remove button, else the previous one's
+    const next = (rows[i + 1] || rows[i - 1])?.querySelector('[data-cmd=remove]');
+    if (next) {
+      next.focus();
+    }
+    else {
+      document.getElementById('new-hostname').focus();
+    }
   }
   else if (cmd === 'toggle-note') {
     target.closest('div').classList.toggle('note');
@@ -552,67 +591,99 @@ document.addEventListener('click', e => {
         }, resolve);
       }) : '';
 
+      // the table as it is now: hostname, the note it was loaded with, its text and its redirect
+      const rows = [...document.querySelectorAll('#rules-container > div')].map(tr => ({
+        hostname: tr.dataset.hostname,
+        note: JSON.parse(tr.dataset.note),
+        text: tr.querySelector('[data-id=note]').value.trim(),
+        redirect: tr.querySelector('[data-id=redirect]').value
+      }));
+
       // clear deprecated password preference
       chrome.storage.local.remove('password');
-      chrome.storage.local.set({
-        sha256,
-        'initialBlock': document.getElementById('initialBlock').checked,
-        'initialBlockCurrent': document.getElementById('initialBlockCurrent').checked,
-        'disable-actions-options': document.getElementById('disable-actions-options').checked,
-        'disable-actions-page': document.getElementById('disable-actions-page').checked,
-        'notification': document.getElementById('notification').checked,
-        'popup': document.getElementById('popup').checked,
-        'schedule-offset': Number(document.getElementById('schedule-offset').value),
-        'reverse': document.getElementById('reverse').checked,
-        'no-password-on-add': document.getElementById('no-password-on-add').checked,
-        'no-password-on-remove': document.getElementById('no-password-on-remove').checked,
-        'no-password-on-unlock': document.getElementById('no-password-on-unlock').checked,
-        'redirect': document.getElementById('redirect').value,
-        'message': document.getElementById('message').value,
-        'css': document.getElementById('css').value,
-        'unlock-default': unlock.get(),
-        'idle-lock': idle.get(),
-        'close': Math.max(Number(document.getElementById('close').value), 0),
-        'wrong': Math.max(Number(document.getElementById('wrong').value), 1),
-        schedule,
-        'schedules': prefs.schedules,
-        'blocked': [...document.querySelectorAll('#rules-container > div')]
-          .map(tr => tr.dataset.hostname)
-          .filter((s, i, l) => s && l.indexOf(s) === i),
-        'notes': [...document.querySelectorAll('#rules-container > div')].reduce((p, c) => {
-          const o = JSON.parse(c.dataset.note);
-          const note = c.querySelector('[data-id=note]').value.trim();
-          if (note) {
-            o.note = note;
+      // one gated write for everything: the rule list is merged with what it holds
+      // now, so a rule blocked or removed elsewhere (popup, lock page) survives Save
+      editRules(p => {
+        const table = new Map(rows.map(r => [r.hostname, r]));
+        const loaded = new Set(base);
+        const blocked = [];
+        const notes = {};
+        const map = {};
+        for (const r of rows) {
+          // removed elsewhere since this page loaded: it stays removed
+          if (p.blocked.includes(r.hostname) === false && loaded.has(r.hostname)) {
+            continue;
+          }
+          blocked.push(r.hostname);
+          // the stored note carries the fresh count, its text comes from the table
+          const note = {...(p.notes[r.hostname] || r.note)};
+          if (r.text) {
+            note.note = r.text;
           }
           else {
-            delete o.note;
+            delete note.note;
           }
-          p[c.dataset.hostname] = o;
-          return p;
-        }, {}),
-        'map': [...document.querySelectorAll('#rules-container > div')].reduce((p, c) => {
-          const {hostname} = c.dataset;
-          const mapped = c.querySelector('[data-id=redirect]').value;
-          if (mapped) {
-            p[hostname] = mapped;
+          notes[r.hostname] = note;
+          if (r.redirect) {
+            map[r.hostname] = r.redirect;
           }
-          return p;
-        }, {}),
-        'contextmenu-resume': document.getElementById('contextmenu-resume').checked,
-        'contextmenu-pause': document.getElementById('contextmenu-pause').checked,
-        'contextmenu-remove-temporary': document.getElementById('contextmenu-remove-temporary').checked,
-        'per-site-pause-max-size': Math.max(0, document.getElementById('per-site-pause-max-size').valueAsNumber),
-        'contextmenu-frame': document.getElementById('contextmenu-frame').checked,
-        'contextmenu-top': document.getElementById('contextmenu-top').checked,
+        }
+        // blocked elsewhere since this page loaded: added with its stored note and map
+        for (const hostname of p.blocked) {
+          if (table.has(hostname) || loaded.has(hostname)) {
+            continue;
+          }
+          blocked.push(hostname);
+          if (p.notes[hostname]) {
+            notes[hostname] = p.notes[hostname];
+          }
+          if (p.map[hostname]) {
+            map[hostname] = p.map[hostname];
+          }
+        }
+        p.blocked = [...new Set(blocked)].filter(s => s);
+        p.notes = notes;
+        p.map = map;
 
-        'pause-periods': periods,
+        return {
+          sha256,
+          'initialBlock': document.getElementById('initialBlock').checked,
+          'initialBlockCurrent': document.getElementById('initialBlockCurrent').checked,
+          'disable-actions-options': document.getElementById('disable-actions-options').checked,
+          'disable-actions-page': document.getElementById('disable-actions-page').checked,
+          'notification': document.getElementById('notification').checked,
+          'popup': document.getElementById('popup').checked,
+          'schedule-offset': Number(document.getElementById('schedule-offset').value),
+          'reverse': document.getElementById('reverse').checked,
+          'no-password-on-add': document.getElementById('no-password-on-add').checked,
+          'no-password-on-remove': document.getElementById('no-password-on-remove').checked,
+          'no-password-on-unlock': document.getElementById('no-password-on-unlock').checked,
+          'redirect': document.getElementById('redirect').value,
+          'message': document.getElementById('message').value,
+          'css': document.getElementById('css').value,
+          'unlock-default': unlock.get(),
+          'idle-lock': idle.get(),
+          'close': Math.max(Number(document.getElementById('close').value), 0),
+          'wrong': Math.max(Number(document.getElementById('wrong').value), 1),
+          schedule,
+          'schedules': prefs.schedules,
+          'contextmenu-resume': document.getElementById('contextmenu-resume').checked,
+          'contextmenu-pause': document.getElementById('contextmenu-pause').checked,
+          'contextmenu-remove-temporary': document.getElementById('contextmenu-remove-temporary').checked,
+          'per-site-pause-max-size': Math.max(0, document.getElementById('per-site-pause-max-size').valueAsNumber),
+          'contextmenu-frame': document.getElementById('contextmenu-frame').checked,
+          'contextmenu-top': document.getElementById('contextmenu-top').checked,
 
-        'contexts': document.getElementById('contexts').value === 'both' ? ['main_frame', 'sub_frame'] : ['main_frame']
-      }, () => {
+          'pause-periods': periods,
+
+          'contexts': document.getElementById('contexts').value === 'both' ? ['main_frame', 'sub_frame'] : ['main_frame']
+        };
+      }).then(() => {
         toast('Options saved');
         window.removeEventListener('beforeunload', warning);
-        init(false);
+        // redraw from what was just stored, so the table and base agree again
+        document.getElementById('rules-container').textContent = '';
+        init();
       });
     });
   }
@@ -750,6 +821,7 @@ document.getElementById('rules-container').addEventListener('click', e => {
     if (value) {
       document.querySelector('#add input[name="hostname"]').value = value;
       document.dispatchEvent(new Event('change'));
+      document.getElementById('new-hostname').focus();
     }
   }
 });
@@ -826,9 +898,11 @@ document.getElementById('rate').onclick = () => {
 
 document.getElementById('remove-all').onclick = () => {
   if (confirm(chrome.i18n.getMessage('options_remove_all_confirm'))) {
+    // each click hands focus to the next rule's Remove button
     for (const input of document.querySelectorAll('#rules-container [data-cmd=remove]')) {
       input.click();
     }
+    document.getElementById('new-hostname').focus();
   }
 };
 
@@ -862,6 +936,12 @@ const openPage = name => {
 window.addEventListener('hashchange', showPage);
 showPage();
 
-document.getElementById('intro-dismiss').addEventListener('click', () => {
-  document.getElementById('intro').hidden = true;
-});
+{
+  const dismiss = document.getElementById('intro-dismiss');
+  // the ✕ glyph is not a name: it reads as the localized word, which the tooltip repeats
+  dismiss.setAttribute('aria-label', dismiss.title);
+  dismiss.addEventListener('click', () => {
+    document.getElementById('intro').hidden = true;
+    document.getElementById('new-hostname').focus();
+  });
+}

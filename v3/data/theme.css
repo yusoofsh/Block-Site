@@ -82,10 +82,14 @@
 .btn:hover {
   background: var(--surface-3);
 }
+/* the focus ring: a 28% tint only reaches about 1.5:1 against the page, so buttons
+   and switches get a solid accent outline instead. Text fields, .duration and the
+   lock screen's .field keep their accent border and tint ring. */
 :where(button, input[type=button], input[type=submit]):focus-visible,
 .btn:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--focus);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 .btn-primary {
   color: var(--accent-fg);
@@ -179,7 +183,8 @@
   color: var(--accent);
 }
 .choice > input:focus-visible + .card {
-  box-shadow: 0 0 0 3px var(--focus);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* on/off switch: <input type="checkbox" class="toggle"> */
@@ -216,8 +221,8 @@ input[type=checkbox].toggle:checked::after {
   transform: translateX(16px);
 }
 input[type=checkbox].toggle:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--focus);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* settings layout: a .group of .row items, label left and control right

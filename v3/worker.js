@@ -7,7 +7,7 @@
   session rules (own id space, dropped automatically on browser restart):
     1-: temporary "open once" unlocks
 */
-/* global translate, notify, browser, idleWatch, lockedUrl */
+/* global translate, notify, browser, idleWatch, lockedUrl, editRules, enqueue */
 
 /* imports */
 if (typeof importScripts !== 'undefined') {
@@ -198,17 +198,21 @@ const userAction = async (tabId, href, frameId) => {
     const reload = () => frameId !== 0 && chrome.tabs.reload(tabId);
 
     if (prefs.reverse) {
-      prefs.blocked = prefs.blocked.filter(s => {
-        const r = new RegExp(convert(s), 'i');
-        const b = r.test(href);
-        if (b) { // delete the note
-          delete prefs.notes[s];
-        }
+      // read and write the list in one gated step: the list may have changed since
+      // the page load this branch read, and writing the whole snapshot back would lose it
+      editRules(p => {
+        p.blocked = p.blocked.filter(s => {
+          const r = new RegExp(convert(s), 'i');
+          const b = r.test(href);
+          if (b) { // delete the note
+            delete p.notes[s];
+          }
 
-        return b === false;
-      });
-      prefs.changed = Math.random(); // make sure the blocker gets reloaded even if prefs.blocked is not changed
-      chrome.storage.local.set(prefs, reload);
+          return b === false;
+        });
+
+        return {changed: Math.random()};
+      }).then(reload, reload);
     }
     else {
       chrome.tabs.sendMessage(tabId, {
@@ -296,14 +300,10 @@ const openOnceImpl = async ({host, mode}) => {
   // 'tab' and 'session' modes need no per-id bookkeeping
   await idleWatch(true);
 };
-// serialize unlock installs: id allocation reads getSessionRules() then writes,
-// so two concurrent unlocks could otherwise pick the same id and clobber each other
-let openOnceLock = Promise.resolve();
-const openOnce = opts => {
-  const result = openOnceLock.then(() => openOnceImpl(opts));
-  openOnceLock = result.catch(() => {}); // keep the chain alive on failure
-  return result;
-};
+// installs run on the schedule queue with every other rule change: id allocation
+// reads getSessionRules() then writes, so two concurrent unlocks could otherwise
+// pick the same id and clobber each other
+const openOnce = opts => enqueue(() => openOnceImpl(opts));
 
 // the url a tab counts as: for our own blocked page, the site it stands in for (see lockedUrl),
 // so a "tab" unlock is not dropped mid-navigation
@@ -329,11 +329,13 @@ chrome.tabs.onRemoved.addListener(async closedId => {
 
 /* re-lock: drop temporary unlocks (all of them, or only `ids`). Every path
    that ends an unlock goes through here: expiry, idle, "lock all", tab close
-   and the blocker's stale-rule prune.
+   and the blocker's stale-rule prune. It runs on the schedule queue, so it can
+   never interleave with an unlock install or a pause, both of which change the
+   same session and dynamic rulesets.
    With `reload` the open tabs they covered are reloaded, so the blocking
    rules send them back to the lock screen. Without it an expired unlock
    would leave its pages usable. Discarded tabs re-check on activation. */
-const relock = async (ids, {reload = true} = {}) => {
+const relock = (ids, {reload = true} = {}) => enqueue(async () => {
   const unlocks = await getUnlocks();
   const drop = ids ? unlocks.filter(r => ids.includes(r.id)) : unlocks;
   if (drop.length === 0) {
@@ -351,7 +353,7 @@ const relock = async (ids, {reload = true} = {}) => {
     }
   }
   await idleWatch(unlocks.length > drop.length);
-};
+});
 
 /* site icons for the lock screen
 
@@ -546,53 +548,40 @@ chrome.runtime.onMessage.addListener((request, sender, response) => {
     // block a site straight from the popup: add it and let update() reload the
     // tab onto the blocked page immediately (no domain-confirmation prompt),
     // honoring the master password unless the user opted out
-    chrome.storage.local.get({
-      'blocked': [],
-      'notes': {}
-    }).then(prefs => {
-      const host = (request.host || '').trim();
-      if (!host) {
-        response(false);
-        return;
+    const host = (request.host || '').trim();
+    if (!host) {
+      response(false);
+      return;
+    }
+
+    // the list is read after the password was accepted, on the fresh values
+    const doAdd = () => editRules(p => {
+      if (p.blocked.includes(host) === false) {
+        p.blocked.push(host);
+        p.notes[host] = {date: Date.now(), origin: 'popup', count: 0};
       }
 
-      const doAdd = () => {
-        if (prefs.blocked.includes(host) === false) {
-          prefs.blocked.push(host);
-          prefs.notes[host] = {date: Date.now(), origin: 'popup', count: 0};
-        }
-        chrome.storage.local.set({
-          blocked: prefs.blocked,
-          notes: prefs.notes,
-          changed: Math.random() // make sure the blocker reloads matching tabs
-        }, () => response(true));
-      };
-      withPassword('add', 'bg_msg_17').then(allowed => allowed ? doAdd() : response(false), failWith(response));
-    });
+      return {changed: Math.random()}; // make sure the blocker reloads matching tabs
+    }).then(() => response(true), failWith(response));
+
+    withPassword('add', 'bg_msg_17').then(allowed => allowed ? doAdd() : response(false), failWith(response));
 
     return true;
   }
   else if (request.method === 'remove-hosts') {
     // remove one or more blocked hostnames from the popup. Removing always
     // needs the password when one is set (see withPassword)
-    chrome.storage.local.get({
-      'blocked': [],
-      'notes': {}
-    }).then(prefs => {
-      const doRemove = () => {
-        const drop = new Set(request.hosts);
-        const blocked = prefs.blocked.filter(h => drop.has(h) === false);
-        for (const h of request.hosts) {
-          delete prefs.notes[h];
-        }
-        chrome.storage.local.set({
-          blocked,
-          notes: prefs.notes,
-          changed: Math.random() // make sure the blocker reloads
-        }, () => response(true));
-      };
-      withPassword('remove', 'bg_msg_17').then(allowed => allowed ? doRemove() : response(false), failWith(response));
-    });
+    const doRemove = () => editRules(p => {
+      const drop = new Set(request.hosts);
+      p.blocked = p.blocked.filter(h => drop.has(h) === false);
+      for (const h of request.hosts) {
+        delete p.notes[h];
+      }
+
+      return {changed: Math.random()}; // make sure the blocker reloads
+    }).then(() => response(true), failWith(response));
+
+    withPassword('remove', 'bg_msg_17').then(allowed => allowed ? doRemove() : response(false), failWith(response));
 
     return true;
   }

@@ -1,8 +1,10 @@
-/* global tld, humanDuration, lockedUrl */
+/* global tld, humanDuration, lockedUrl, editRules */
 'use strict';
 
 const toast = document.getElementById('toast');
 const password = document.querySelector('[type=password]');
+// the field carries only a placeholder, so name it for assistive tech
+password.setAttribute('aria-label', chrome.i18n.getMessage('blocked_password_ph'));
 
 // localization
 [...document.querySelectorAll('[data-i18n]')].forEach(e => {
@@ -213,16 +215,11 @@ Promise.all([
       document.getElementById('message').textContent = o.note;
     }
 
-    // the popup lists how often each rule blocked a page
-    const count = (o.count || 0) + 1;
-    chrome.storage.local.set({
-      notes: {
-        ...prefs.notes,
-        [h]: {
-          ...o,
-          count
-        }
-      }
+    // the popup lists how often each rule blocked a page. Count on the fresh note:
+    // two blocked pages of the same site can load at once
+    editRules(p => {
+      const note = p.notes[h] || {};
+      p.notes[h] = {...note, count: (note.count || 0) + 1};
     });
   }
   // https://github.com/ray-lothian/Block-Site/issues/6
@@ -250,35 +247,30 @@ Promise.all([
     const next = () => {
       const url = document.getElementById('url').href;
       if (prefs.reverse === false) {
-        chrome.storage.local.get({
-          reverse: false,
-          blocked: [],
-          notes: {}
-        }, prefs => {
-          if (prefs.reverse === false) {
+        // compile a fresh list, then remove exactly the hosts that match this page:
+        // writing a page-load snapshot back would drop rules added meanwhile
+        chrome.storage.local.get({reverse: false, blocked: []}, p => {
+          if (p.reverse === false) {
             post({
               method: 'convert',
-              hosts: prefs.blocked
+              hosts: p.blocked
             }, resp => {
-              const len = prefs.blocked.length;
-              prefs.blocked = [...prefs.blocked].filter((s, i) => {
+              const removal = p.blocked.filter((s, i) => {
                 try {
-                  const r = new RegExp(resp[i].expression, 'i');
-                  const b = r.test(url);
-
-                  if (b) {
-                    delete prefs.notes[s];
-                  }
-
-                  return r.test(url) === false;
+                  return new RegExp(resp[i].expression, 'i').test(url);
                 }
                 catch (e) {
-                  return true;
+                  return false;
                 }
               });
-              document.title = `[Processing...] Removed ${len - prefs.blocked.length} rule(s)`;
+              document.title = `[Processing...] Removed ${removal.length} rule(s)`;
 
-              chrome.storage.local.set(prefs);
+              editRules(q => {
+                q.blocked = q.blocked.filter(h => removal.includes(h) === false);
+                for (const h of removal) {
+                  delete q.notes[h];
+                }
+              });
             });
           }
         });
@@ -289,18 +281,21 @@ Promise.all([
           hostnames.push('*.' + document.getElementById('domain').textContent);
         }
         document.title = `[Processing...] Added ${hostnames.length} new rule(s)`;
-        for (const hostname of hostnames) {
-          if (prefs.blocked.includes(hostname) === false) {
-            prefs.blocked.push(hostname);
-            prefs.notes[hostname] = {
-              date: Date.now(),
-              origin: 'blocked',
-              count: 0
-            };
-          }
-        }
 
-        chrome.storage.local.set(prefs);
+        // in reverse mode "blocked" lists the sites that stay reachable, so this only
+        // adds hostnames: the page-load snapshot holds the password and the theme too
+        editRules(p => {
+          for (const hostname of hostnames) {
+            if (p.blocked.includes(hostname) === false) {
+              p.blocked.push(hostname);
+              p.notes[hostname] = {
+                date: Date.now(),
+                origin: 'blocked',
+                count: 0
+              };
+            }
+          }
+        });
       }
     };
     const password = document.querySelector('[type=password]');
